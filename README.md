@@ -21,3 +21,12 @@ workon env1
 pip install -r requirements.txt
 python demo.py
 ```
+
+## Eth l2 motors without sudo
+
+Eth l2 motors (`motor_gui -e [INTERFACE-]MAC`) use raw ethernet sockets, which need the
+capability `cap_net_raw`. The installed `/usr/bin/motor_gui` is a small launcher
+(`launcher/motor_gui_launcher.c`) that holds the capability and starts the pyinstaller
+program with it. `install-obot.sh` installs it and sets the capability.
+
+Anyone who can run `motor_gui` can then open raw sockets on this machine.
