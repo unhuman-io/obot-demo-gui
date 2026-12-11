@@ -11,8 +11,11 @@
 // hard link of the launcher somewhere else must not start some other program with the
 // capability.
 //
-// The launcher runs in secure mode itself, so LD_PRELOAD, LD_LIBRARY_PATH and the like
-// from the caller do not reach motor_gui.
+// The launcher runs in secure mode itself, and glibc (also a static one) then removes
+// LD_PRELOAD, LD_LIBRARY_PATH and the like from the environment, so those of the caller
+// do not reach motor_gui. That keeps a stray LD_LIBRARY_PATH out, it does not limit who
+// gets the capability: motor_gui runs python code from PROJECT_PATH, so anyone who can
+// run the launcher can use cap_net_raw. Where that matters, limit who can run it.
 //
 // Without the file capability (not installed with setcap, a nosuid filesystem) the
 // launcher still starts motor_gui, only eth l2 then needs sudo as before.
@@ -44,7 +47,10 @@ static int raise_ambient(int cap) {
 }
 
 int main(int argc, char **argv) {
-    (void)argc;
+    char *default_argv[] = {MOTOR_GUI_PATH, NULL};
+    if (argc < 1) {
+        argv = default_argv;
+    }
     if (raise_ambient(CAP_NET_RAW) != 0 && getenv("MOTOR_GUI_LAUNCHER_DEBUG")) {
         perror("motor_gui launcher: no cap_net_raw, eth l2 will need sudo");
     }

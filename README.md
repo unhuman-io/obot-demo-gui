@@ -1,6 +1,6 @@
 # obot-demo-gui
 
-Possibly just do the install described at https:://github.com/unhuman-io/obot
+Possibly just do the install described at https://github.com/unhuman-io/obot
 
 or
 

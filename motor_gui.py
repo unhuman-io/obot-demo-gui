@@ -8,6 +8,16 @@ import re
 import json
 import yaml
 import subprocess
+import ctypes
+
+# The launcher of the installed motor_gui (launcher/motor_gui_launcher.c) hands on
+# cap_net_raw, for the raw sockets of eth l2 motors, as an ambient capability. This
+# process keeps the capability, clearing the ambient set only stops the programs started
+# from here (git) from getting it too.
+PR_CAP_AMBIENT = 47
+PR_CAP_AMBIENT_CLEAR_ALL = 4
+ctypes.CDLL(None).prctl(PR_CAP_AMBIENT, ctypes.c_ulong(PR_CAP_AMBIENT_CLEAR_ALL),
+                        ctypes.c_ulong(0), ctypes.c_ulong(0), ctypes.c_ulong(0))
 
 # for other included files, so pyinstaller will build with it
 import boto3
