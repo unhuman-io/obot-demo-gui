@@ -14,8 +14,8 @@
 // The launcher runs in secure mode itself, and glibc (also a static one) then removes
 // LD_PRELOAD, LD_LIBRARY_PATH and the like from the environment, so those of the caller
 // do not reach motor_gui. That keeps a stray LD_LIBRARY_PATH out, it does not limit who
-// gets the capability: motor_gui runs python code from PROJECT_PATH, so anyone who can
-// run the launcher can use cap_net_raw. Where that matters, limit who can run it.
+// gets the capability: anyone who can run the launcher gets a motor_gui with cap_net_raw.
+// Where that matters, limit who can run it.
 //
 // Without the file capability (not installed with setcap, a nosuid filesystem) the
 // launcher still starts motor_gui, only eth l2 then needs sudo as before.

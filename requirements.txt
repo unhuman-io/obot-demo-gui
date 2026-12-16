@@ -4,8 +4,3 @@ numpy
 pyyaml
 # external dependancies
 psutil
-boto3
-gitpython
-gspread
-oauth2client
-paramiko
