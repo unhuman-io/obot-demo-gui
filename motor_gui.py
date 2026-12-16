@@ -2,35 +2,18 @@
 
 import sys
 import traceback
-import os
 import glob
 import re
-import json
-import yaml
-import subprocess
 import ctypes
 
 # The launcher of the installed motor_gui (launcher/motor_gui_launcher.c) hands on
 # cap_net_raw, for the raw sockets of eth l2 motors, as an ambient capability. This
-# process keeps the capability, clearing the ambient set only stops the programs started
-# from here (git) from getting it too.
+# process keeps the capability, clearing the ambient set only stops any program started
+# from here from getting it too.
 PR_CAP_AMBIENT = 47
 PR_CAP_AMBIENT_CLEAR_ALL = 4
 ctypes.CDLL(None).prctl(PR_CAP_AMBIENT, ctypes.c_ulong(PR_CAP_AMBIENT_CLEAR_ALL),
                         ctypes.c_ulong(0), ctypes.c_ulong(0), ctypes.c_ulong(0))
-
-# for other included files, so pyinstaller will build with it
-import boto3
-import git
-import gspread
-
-# for other included files, so pyinstaller will build with it
-import boto3
-import git
-import gspread
-import oauth2client
-import oauth2client.service_account
-import paramiko
 
 from PyQt6.QtCore import QTimer, Qt, QMargins, QCoreApplication, pyqtSignal, QPointF, QEvent
 from PyQt6.QtWidgets import (
@@ -53,9 +36,7 @@ from PyQt6.QtWidgets import (
     QPlainTextEdit,
     QFrame,
     QRadioButton,
-    QFileDialog,
     QTextEdit,
-    QMessageBox,
     QGraphicsSimpleTextItem,
 )
 
@@ -69,16 +50,7 @@ import time
 import signal
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 
-session = boto3.Session()
 motor_manager = None
-
-# Read the environment variables to get the path to project-x
-project_path = os.getenv('PROJECT_PATH')
-if project_path is not None:
-    sys.path.append(project_path + "/tools/calibration")
-    from motor_handler import MotorHandler
-    from aws_server import S3Server
-    import utils
 
 def current_motor():
     return motor_manager.motors()[0]
@@ -778,418 +750,6 @@ class LogTab(MotorTab):
             else:
                 self.widget.appendPlainText(log)
 
-class BringupTab(MotorTab):
-    def __init__(self, main_window, *args, **kwargs):
-        super(BringupTab, self).__init__(*args, **kwargs)
-
-        self.name = "bringup"
-        self.updating_enabled = True
-        self.motor_handler = None
-        self.package_info = None
-        self.main_window = main_window
-
-        layout = QVBoxLayout()
-        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-
-        self.tc_files = []
-
-        self.all_a_joints = ["left_ankle_x", "left_ankle_y", "left_shoulder_j1", "left_shoulder_j2", "left_elbow", "left_forearm_twist", 
-                      "left_upper_arm_twist", "left_wrist_pitch", "left_wrist_yaw", "left_hip_x", "left_hip_y", "left_hip_z", 
-                      "left_knee", "right_ankle_x", "right_ankle_y", "right_shoulder_j1", "right_shoulder_j2", "right_elbow", 
-                      "right_forearm_twist", "right_upper_arm_twist", "right_wrist_pitch", "right_wrist_yaw", "right_hip_x", 
-                      "right_hip_y", "right_hip_z", "right_knee", "spine_xy_left", "spine_xy_right", "spine_z"]
-        self.all_b_joints = ["left_ankle_x", "left_ankle_y", "left_shoulder_j1", "left_shoulder_j2", "left_elbow", "left_wrist_roll", 
-                      "left_upper_arm_twist", "left_wrist_pitch", "left_wrist_yaw", "left_hip_x", "left_hip_y", "left_hip_z", 
-                      "left_knee", "right_ankle_x", "right_ankle_y", "right_shoulder_j1", "right_shoulder_j2", "right_elbow", 
-                      "right_wrist_roll", "right_upper_arm_twist", "right_wrist_pitch", "right_wrist_yaw", "right_hip_x", 
-                      "right_hip_y", "right_hip_z", "right_knee", "spine_x", "spine_z"]
-        self.all_fingers = [
-            'left_index_finger', 'left_middle_finger', 'left_ring_finger', 'left_pinky_finger',
-            'left_thumb_abduct', 'left_thumb_flex', 'right_index_finger', 'right_middle_finger',
-            'right_ring_finger', 'right_pinky_finger', 'right_thumb_abduct', 'right_thumb_flex'
-        ]
-        self.all_tcell_types = ["figure", "futek", "nmb"]
-
-        select_params_layout = QHBoxLayout()
-        # Create the dropdowns
-        self.platform_type_dropdown = QComboBox(self)
-        self.joint_name_dropdown = QComboBox(self)
-
-        self.torque_cell_type_dropdown = QComboBox(self)
-        self.result_label = QLabel('Firmware Config: ', self)
-
-        self.platform_type_dropdown.addItems(['a_sample', 'b_test', 'hands', 'f100_spi', "f100_spi_ld", "f50_uart"])
-        self.joint_name_dropdown.addItems(self.all_a_joints)
-        self.torque_cell_type_dropdown.addItems(self.all_tcell_types)
-
-
-        self.platform_directory_map = { "a_sample": "a_sample/actuator_parameters_idir",
-                                        "b_test": "b_sample_test/actuator_parameters",
-                                        "hands": "a_sample/palm",
-                                        "f100_spi": "b_sample/actuator_parameters",
-                                        "f100_spi_ld": "b_sample/actuator_parameters",
-                                        "f50_uart": "b_sample/actuator_parameters"}
-
-        self.update_firmware()
-        # Open a file dialog to select files for upload
-        platform_type = self.platform_type_dropdown.currentText()
-        joint_name = self.joint_name_dropdown.currentText()
-
-        #TODO: when we can figure out the correct path based on the joint name use this code
-        self.base_config_path = f"{project_path}/tools/obot/{self.platform_directory_map[platform_type]}/{joint_name}.json"
-
-        # Connect signals
-        self.platform_type_dropdown.currentIndexChanged.connect(self.update_joint_and_tcell_dropdowns)
-        self.joint_name_dropdown.currentIndexChanged.connect(self.update_firmware)
-        self.torque_cell_type_dropdown.currentIndexChanged.connect(self.update_firmware)
-        select_params_layout.addWidget(self.platform_type_dropdown)
-        select_params_layout.addWidget(self.joint_name_dropdown)
-        select_params_layout.addWidget(self.torque_cell_type_dropdown)
-        layout.addLayout(select_params_layout)
-        layout.addWidget(self.result_label)
-
-        self.compile_opts_combo_box = QComboBox()
-        compile_opts = ["", "-DBROKEN_MAX31875"]
-        self.compile_opts_combo_box.addItems(compile_opts)
-        select_params_layout.addWidget(self.compile_opts_combo_box)
-        layout.addLayout(select_params_layout)
-
-        buttons_layout = QHBoxLayout()
-        self.create_and_save_btn = QPushButton("Store TC & Init AWS")
-        self.create_and_save_btn.clicked.connect(self.create_file_update_yaml)
-        buttons_layout.addWidget(self.create_and_save_btn)
-
-        self.flash_all_btn = QPushButton("Flash all")
-        self.flash_all_btn.setToolTip("Flash all")
-        self.flash_all_btn.setDisabled(True)
-
-        self.commit_and_push_btn = QPushButton("Commit and push")
-        self.commit_and_push_btn.clicked.connect(self.commit_and_push)
-        self.commit_and_push_btn.setDisabled(True)
-
-        self.flash_all_btn.clicked.connect(self.run_flash_all_routine)
-        buttons_layout.addWidget(self.flash_all_btn)
-        buttons_layout.addWidget(self.commit_and_push_btn)
-
-        layout.addLayout(buttons_layout)
-
-        self.setLayout(layout)
-
-    def get_torque_cell_list(self):
-        if len(self.tc_files) > 0:
-            return self.tc_files
-        if project_path is not None:
-            s3 = S3Server("figure-robot-configs")
-            paginator = s3.s3session.meta.client.get_paginator("list_objects_v2")
-
-            # Paginate through objects in the bucket
-            for page in paginator.paginate(Bucket="figure-robot-configs", Prefix="torque_cell_calibration_files"):
-                if "Contents" in page:
-                    for obj in page["Contents"]:
-                        # Extract the filename
-                        filename = os.path.basename(obj["Key"])
-                        self.tc_files.append(filename)
-
-            return self.tc_files
-        else:
-            print("Please export PROJECT_PATH variable")
-            return []
-
-    def update_joint_and_tcell_dropdowns(self):
-        # Clear the current items in the dropdown
-        self.joint_name_dropdown.clear()
-
-        # Read the selected fields
-        platform_type = self.platform_type_dropdown.currentText()
-        joint_name = self.joint_name_dropdown.currentText()
-        self.base_config_path = f"{project_path}/tools/obot/{self.platform_directory_map[platform_type]}/{joint_name}.json"
-
-        # Update the joint name dropdown based on the platform type
-        if platform_type == 'a_sample':
-            self.joint_name_dropdown.addItems(self.all_a_joints)
-            self.torque_cell_type_dropdown.clear()
-            self.torque_cell_type_dropdown.addItems(["figure", "futek", "nmb"])
-        elif platform_type == 'b_test' or platform_type == "f100_spi" or platform_type == "f100_spi_ld"  or platform_type == "f50_uart":
-            self.joint_name_dropdown.addItems(self.all_b_joints)
-            self.torque_cell_type_dropdown.clear()
-            self.torque_cell_type_dropdown.addItems(["figure"])
-        elif platform_type == 'hands':
-            self.joint_name_dropdown.addItems(self.all_fingers)
-            self.torque_cell_type_dropdown.clear()
-            self.torque_cell_type_dropdown.addItems(["None"])
-
-    def update_firmware(self):
-        # Get the selected platform type
-        platform_type = self.platform_type_dropdown.currentText()
-        joint_name = self.joint_name_dropdown.currentText()
-        selected_tcell_type = self.torque_cell_type_dropdown.currentText()
-        self.base_config_path = f"{project_path}/tools/obot/{self.platform_directory_map[platform_type]}/{joint_name}.json"
-
-        if platform_type == "a_sample":
-            if "spine" in joint_name:
-                self.fw_type = f"{platform_type}_{selected_tcell_type}_with_enc"
-            elif "ankle_y" in joint_name:
-                self.fw_type = f"{platform_type}_ankle_y"                 
-            else:
-                self.fw_type = f"{platform_type}_{selected_tcell_type}_without_enc"
-        elif platform_type == "b_test":
-            if "ankle_y" in joint_name:
-                self.fw_type = f"{platform_type}_ld"
-            elif ("ankle_x" in joint_name) or ("forearm_twist" in joint_name) or ("wrist" in joint_name):
-                self.fw_type = f"{platform_type}_hd11-14"
-            else:
-                self.fw_type = f"{platform_type}"
-        elif platform_type == "f100_spi" or platform_type == "f50_uart" or platform_type == "f100_spi_ld":
-                self.fw_type = f"{platform_type}"            
-        elif platform_type == "hands":
-            self.fw_type = "hands"
-
-        self.result_label.setText(f'Firmware Config: { self.fw_type}')
-
-    def update(self):
-        super(BringupTab, self).update()
-
-
-    def checkout_main(self):
-        try:
-            subprocess.run(['git', 'checkout', 'main'], cwd=project_path, check=True)
-        except subprocess.CalledProcessError as e:
-            try:
-                subprocess.run(['git', 'stash'], cwd=project_path, check=True)
-                stashed = True
-            except Exception as e:
-                QMessageBox.critical(self, "Error", f"Failed to stash contents and checkout main branch: {e}")
-                raise RuntimeError(e)
-            try:
-                subprocess.run(['git', 'checkout', 'main'], cwd=project_path, check=True)
-            except subprocess.CalledProcessError as e:
-                raise RuntimeError(e)
-        return
-
-    def commit_and_push(self):
-        stashed=False
-        platform_type = self.platform_type_dropdown.currentText()
-        joint_name = self.joint_name_dropdown.currentText()
-        # Checkout the main branch in the project_path repo
-        try:
-            self.checkout_main()
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Failed to checkout main branch: {e}")
-            return           
-
-        # Create a branch based on platform_name and joint_name
-        branch_name = f'user/motor_gui_auto/{platform_type}/{joint_name}'
-        try:
-            subprocess.run(['git', 'checkout', '-B', branch_name], cwd=project_path, check=True)
-            print(f"Check out branch {branch_name}")
-        except subprocess.CalledProcessError as e:
-            QMessageBox.critical(self, "Error", f"Failed to create branch: {e}")
-            return
-
-        # Commit self.dest_file and self.robot_package
-        try:
-            print(f"Add {self.dest_file} and {self.robot_package} to the commit")
-            subprocess.run(['git', 'add', self.dest_file, self.robot_package], cwd=project_path, check=True)
-            print(f"Commit files")
-            subprocess.run(['git', 'commit', '-m', 'Commit message'], cwd=project_path, check=True)
-        except subprocess.CalledProcessError as e:
-            QMessageBox.critical(self, "Error", f"Failed to commit files: {e}")
-            return
-
-        # Push the branch
-        try:
-            subprocess.run(['git', 'push', 'origin', branch_name], cwd=project_path, check=True)
-            print("Push branch")
-            QMessageBox.information(self, "Success", "Branch created, committed, and pushed successfully!")
-        except subprocess.CalledProcessError as e:
-            QMessageBox.critical(self, "Error", f"Failed to push branch: {e}")
-
-        if stashed:
-            try:
-                subprocess.run(['git', 'stash', 'apply'], cwd=project_path, check=True)
-            except subprocess.CalledProcessError as e:
-                QMessageBox.critical(self, "Error", f"Failed to apply stashed changes: {e}")
-                return
-
-    def create_file_update_yaml(self):
-        self.joint_to_type = {
-            "left_hip_y": "hd25",
-            "left_hip_x": "hd20",
-            "left_hip_z": "hd20",
-            "left_knee": "hd25",
-            "left_ankle_y": "ld",
-            "left_ankle_x": "hd14",
-            "right_shoulder_j1": "hd17",
-            "right_shoulder_j2": "hd17",
-            "right_upper_arm_twist": "hd17",
-            "right_elbow": "hd17",
-            "left_shoulder_j1": "hd17",
-            "left_shoulder_j2": "hd17",
-            "left_upper_arm_twist": "hd17",
-            "left_elbow": "hd17",
-            "right_hip_y": "hd25",
-            "right_hip_x": "hd20",
-            "right_hip_z": "hd20",
-            "right_knee": "hd25",
-            "right_ankle_y": "ld",
-            "right_ankle_x": "hd14",
-            "spine_z": "hd20",
-            "spine_x": "hd20",
-            "neck_no": "hd11",
-            "neck_yes": "hd11",
-            "right_wrist_roll": "hd11",
-            "right_wrist_pitch": "hd11",
-            "right_wrist_yaw": "hd11",
-            "left_wrist_roll": "hd11",
-            "left_wrist_pitch": "hd11",
-            "left_wrist_yaw": "hd11",
-        }
-        
-        # use generic tcell gain
-        self.s3_server = S3Server("figure-robot-configs")
-        joint_name = self.joint_name_dropdown.currentText()
-
-        self.tcell_file = f"{self.joint_to_type[joint_name]}-generic.json"
-        print(f"Using torque cell file: {self.tcell_file}")
-
-        motor_sn = current_motor().serial_number()
-        utils.link_torque_cell_to_motor(self.s3_server, f"motor_calibration_files/{motor_sn}_*", self.tcell_file)
-
-        # Create a new JSON file for this actuator and save it in the robot directory
-        self.create_file_and_save()
-
-        # Add a reference to this file to the yaml package
-        self.update_motor_handler()
-        if(self.package_info is not None):
-            try:
-                self.update_yaml_file()
-                QMessageBox.information(self, "Success", f" Data stored!")
-            except Exception as e:
-                QMessageBox.critical(self, "Error", f"An error occurred: {str(e)}")
-
-        self.flash_all_btn.setDisabled(False)
-
-    def update_yaml_file(self):
-        new_lines = []
-        serial_number_to_match = current_motor().serial_number()
-        line_added = False
-        joint_name = self.joint_name_dropdown.currentText()
-
-        with open(self.robot_package, 'r') as file:
-            for line in file:
-                if f"{serial_number_to_match}" in line or f"{joint_name}" in line:
-                    # If a line with this SN or joint name exists replace the line with the new setup for that SN
-                    new_lines.append(f' - [{self.package_info}]\n')
-                    line_added = True
-                else:
-                    new_lines.append(line)
-        if not line_added:
-            # if the SN didn't exist in the file already then add the line to the bottom of the file
-            new_lines.append(f'  - [{self.package_info}]\n')  # Replace line with package_info
-
-        with open(self.robot_package, 'w') as file:
-            file.writelines(new_lines)
-
-    def create_file_and_save(self):
-        platform_type = self.platform_type_dropdown.currentText()
-        joint_name = self.joint_name_dropdown.currentText()
-        self.base_config_path = f"{project_path}/tools/obot/{self.platform_directory_map[platform_type]}/{joint_name}.json"
-        print(f"{self.base_config_path}")
-        motor_sn = current_motor().serial_number()
-        # TODO uncomment this line when we have `motor_driver_parameters` in the b_sample folder and remove the line below
-        # motor_driver_sn_file = f"{project_path}/tools/obot/{platform_type}/motor_driver_parameters/{current_motor().serial_number()}.json"
-        motor_driver_sn_file = f"{project_path}/tools/obot/a_sample/motor_driver_parameters/{motor_sn}.json"
-
-        if not os.path.exists(motor_driver_sn_file):
-            print(f"Cannot find {motor_driver_sn_file} so we're not including it")
-            dictionary = {"inherits0": f"{os.path.relpath(self.base_config_path, self.robot_directory)}"}
-        else:
-            dictionary = {"inherits0": f"{os.path.relpath(self.base_config_path, self.robot_directory)}",
-                        "inherits1": f"{os.path.relpath(motor_driver_sn_file, self.robot_directory)}"}
-        
-        # Create the file with the name given by the user
-        self.dest_file = self.robot_directory + "/" + f"{joint_name}" + ".json"
-
-        print(f"Creating a new configuration file at {self.dest_file}")
-        with open(self.dest_file, "w") as file:
-            json.dump(dictionary, file, indent=4)
-        try:
-            with open(self.dest_file, "w") as file:
-                json.dump(dictionary, file, indent=4)
-            QMessageBox.information(self, "Success", f"File saved to {self.dest_file}!")
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"An error occurred while creating the file: {str(e)}")
-
-    def update_motor_handler(self):
-        self.board_type = "RNONE"
-        match = re.search(r'([^/]+)\.json$', self.dest_file)
-        self.motor_name = match.group(1)
-        self.compile_opts = self.compile_opts_combo_box.currentText()
-        self.package_info = f"\"{current_motor().serial_number()}\", \"{self.fw_type}\", \"{self.motor_name}\", \"\'{self.board_type}\'\""
-        motor_info = {self.motor_name :{"fw_type": self.fw_type, "pcb_type": f"\'{self.board_type} {self.compile_opts}\'", "sn":current_motor().serial_number()}}
-        try:
-            self.motor_handler = MotorHandler( self.robot_directory,
-                                                None,
-                                                motor_info,
-                                                self.motor_name,
-                                                no_firmware_log = True
-                                                )
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"An error occurred: {str(e)}")
-
-    def run_flash_params_routine(self):
-        print("Flash param binary")
-        self.update_motor_handler()
-
-        # Disable updating while flashing the device since it will be nonresponsive in dfu mode
-        self.updating_enabled = False
-
-        try:
-            self.motor_handler.run_flash_params_routine()
-            time.sleep(6)
-            QMessageBox.information(self, "Success", "The operation was successful!")
-            # Wait for the device to show up again
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"An error occurred: {str(e)}")
-
-
-        # Reenable updates
-        self.updating_enabled = True
-
-    def run_flash_firmware_routine(self):
-        print("Flash firmware")
-        self.update_motor_handler()
-
-        # Disable updating while flashing the device since it will be nonresponsive in dfu mode
-        self.updating_enabled = False
-        try:
-            self.motor_handler.run_flash_firmware_routine()
-            time.sleep(6)  
-            QMessageBox.information(self, "Success", "The operation was successful!")
-            # Wait for the device to show up again
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"An error occurred: {str(e)}")
-        # Reenable updates
-        self.updating_enabled = True
-
-    def run_flash_all_routine(self):
-        print("Flash firmware and params")
-        self.update_motor_handler()
-
-        # Disable updating while flashing the device since it will be nonresponsive in dfu mode
-        self.updating_enabled = False
-        try:
-            self.motor_handler.run_flash_all_routine()
-            time.sleep(6)
-            QMessageBox.information(self, "Success", "The operation was successful!")
-            # Wait for the device to show up again
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"An error occurred: {str(e)}")
-        # Reenable updates
-        self.updating_enabled = True
-        self.commit_and_push_btn.setDisabled(False)
-
-
 class CalibrateTab(MotorTab):
     def __init__(self, main_window, *args, **kwargs):
         super(CalibrateTab, self).__init__(*args, **kwargs)
@@ -1311,54 +871,7 @@ class CalibrateTab(MotorTab):
         self.find_limits_button.clicked.connect(self.find_limits)
         layout.addWidget(self.find_limits_button)
 
-        project_layout = QHBoxLayout()
-        projects = []
-
-        save_to_flash_layout = QHBoxLayout()
-        self.set_robot_button = QPushButton("Select yaml package for the actuator")
-        self.set_robot_button.clicked.connect(self.select_yaml_package)
-        save_to_flash_layout.addWidget(self.set_robot_button)
-        self.robot_label = QLineEdit(self)
-        save_to_flash_layout.addWidget(self.robot_label)
-        layout.addLayout(save_to_flash_layout)
-
-        self.button = QPushButton("Save runtime values")
-        self.button.setToolTip("Save runtime values")
-        self.button.clicked.connect(self.run_read_runtime_and_save_to_flash_routine)
-        save_to_flash_layout.addWidget(self.button)
-        layout.addLayout(save_to_flash_layout)
-
         self.setLayout(layout)
-
-    def read_yaml(self, filename: str) -> dict[str, dict[str, str]]:
-        package_dict: dict[str, dict[str, str]] = {}
-        with open(os.path.expanduser(filename), "r") as file:
-            d = yaml.safe_load(file)
-            for line in d["config"]:
-                if line[0] == current_motor().serial_number():
-                    package_info = {}
-                # for example:
-                # config:
-                #  - ["207539635356", "motor_aksim", "J1", "R4"]
-                sn = line[0]
-                fw_type = line[1]
-                name = line[2]
-                pcb_type = line[3]
-                package_dict[name] = {"sn": sn, "fw_type": fw_type, "pcb_type": pcb_type}
-        return package_dict
-
-    def select_yaml_package(self) -> None:
-        # TODO: why does native Dialog not work here?
-        # file_dialog = QFileDialog(self)
-        # file_dialog.setDirectory(path)  # Set the current directory
-        # self.device_config_path, _ = file_dialog.getOpenFileName(self, "Select File", "")
-        # Open a file dialog to select files for upload
-        path = f"{project_path}/tools/obot/"
-        self.device_config_path, _ = QFileDialog.getOpenFileName(self, "Select File", path, options=QFileDialog.DontUseNativeDialog)
-        print(self.main_window.get_ip_address())
-        self.robot_config_path = os.path.dirname(self.device_config_path)
-        print(f"Setting obot_config_path to: {self.robot_config_path}")
-        self.robot_label.setText(self.robot_config_path)
 
     def update(self):
         super(CalibrateTab, self).update()
@@ -1411,35 +924,6 @@ class CalibrateTab(MotorTab):
 
     def obias_set(self):
         pass
-
-    def run_read_runtime_and_save_to_flash_routine(self):
-        motor_name = current_motor().name() #motors[0].name()
-        motor_info = {}
-        ip_address = self.main_window.get_ip_address()
-        print(ip_address)
-        with open(os.path.expanduser(self.device_config_path), "r") as file:
-            data = yaml.safe_load(file)
-            for line in data["config"]:
-                if line[0] == current_motor().serial_number():
-                    motor_info = {motor_name :{"fw_type": line[1], "pcb_type": line[3], "sn":current_motor().serial_number()}}
-                    break
-
-        self.motor_handler = MotorHandler( self.robot_config_path,
-                                            None,
-                                            motor_info,
-                                            motor_name,
-                                            no_firmware_log=True)
-        self.updating_enabled = False
-        # Disable updating while flashing the device since it will be nonresponsive in dfu mode
-        try:
-            self.motor_handler.run_read_runtime_and_save_to_flash_routine(flash = False, ip_address = ip_address)
-            time.sleep(5)
-            QMessageBox.information(self, "Success", "The operation was successful!")
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"An error occurred: {str(e)}")
-
-        # Reenable updates
-        self.updating_enabled = True
 
 
 class MainWindow(QMainWindow):
@@ -1552,7 +1036,6 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(PositionTuningTab(), "position tuning")
         self.tabs.addTab(StepperTab(), "stepper")
         self.tabs.addTab(EncoderTab(), "encoder")
-        self.tabs.addTab(BringupTab(self), "bringup")
         self.tabs.addTab(LimitsTab(self), "limits")
         self.tabs.addTab(FlashCalTab(self), "flash cal")
 
