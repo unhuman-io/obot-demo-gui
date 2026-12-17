@@ -22,6 +22,13 @@ pip install -r requirements.txt
 python demo.py
 ```
 
+## Tab completion
+
+`motor_gui_completion.bash` completes the options of `motor_gui` in bash, and the interfaces
+for `-e` (ethernet) and `-f` (CAN). The interfaces are asked from `motor_util`
+(`motor_util --complete-value`), so it needs a motor-realtime that has that.
+`install-obot.sh` installs the file to `/etc/bash_completion.d`.
+
 ## Eth l2 motors without sudo
 
 Eth l2 motors (`motor_gui -e [INTERFACE-]MAC`) use raw ethernet sockets, which need the
