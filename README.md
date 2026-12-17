@@ -24,10 +24,10 @@ python demo.py
 
 ## Tab completion
 
-`motor_gui_completion.bash` completes the options of `motor_gui` in bash, and the interfaces
-for `-e` (ethernet) and `-f` (CAN). The interfaces are asked from `motor_util`
+`motor_gui_completion.bash`, `.zsh` and `.fish` complete the options of `motor_gui`, and the
+interfaces for `-e` (ethernet) and `-f` (CAN). The interfaces are asked from `motor_util`
 (`motor_util --complete-value`), so it needs a motor-realtime that has that.
-`install-obot.sh` installs the file to `/etc/bash_completion.d`.
+`install-obot.sh` installs the files where the shells load them from.
 
 ## Eth l2 motors without sudo
 
