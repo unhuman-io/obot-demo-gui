@@ -44,6 +44,8 @@ jobs:
         # starts motor_gui with cap_net_raw for eth l2 motors, install-obot.sh installs it.
         # static so that it does not depend on the glibc of this container
         gcc -static -O2 -Wall -Wextra -Werror -o dist/motor_gui/motor_gui_launcher launcher/motor_gui_launcher.c
+        # tab completion (bash, zsh, fish), install-obot.sh installs it
+        cp motor_gui_completion.bash motor_gui_completion.zsh motor_gui_completion.fish dist/motor_gui/
         zip -r dist.zip dist/
     - name: Archive production artifacts
       uses: actions/upload-artifact@main
